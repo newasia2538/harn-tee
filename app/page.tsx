@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   title: "หารบิลออนไลน์ แบ่งค่าอาหารตามรายการ | หารที",
   description: "แบ่งค่าอาหารตามรายการ เลือกคนหารแต่ละอย่าง คำนวณ VAT และค่าบริการ สแกนใบเสร็จหรือกรอกเอง แล้วแชร์สรุปให้เพื่อนได้โดยไม่ต้องสมัคร",
   alternates: { canonical: siteUrl },
+  verification: { google: "bbeFDV_lRUB6k1igEQPBjMfM1uYCQApQEEnXmBsln2c" },
 };
 
 export default function Home() {
