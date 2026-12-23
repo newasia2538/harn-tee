@@ -50,7 +50,7 @@ function emptyRecipient(): RecipientData {
 function BrandMark() {
   return (
     <Link href="/" className="inline-flex items-center gap-2.5 text-[#1c4036]">
-      <Image src="/harn-tee-icon.png" alt="หารที" width={48} height={48} className="h-11 w-11 rounded-2xl object-cover shadow-[0_8px_18px_rgb(23_63_53/16%)]" />
+      <Image src="/harn-tee-icon-192.png" alt="หารที" width={48} height={48} unoptimized className="h-11 w-11 rounded-2xl object-cover shadow-[0_8px_18px_rgb(23_63_53/16%)]" />
       <span>
         <span className="block font-display text-2xl font-bold leading-none tracking-[-0.04em]">harn-tee</span>
         <span className="mt-0.5 block text-[11px] font-semibold tracking-[0.08em] text-[#7a9184]">หารที</span>
@@ -261,14 +261,18 @@ export function HarnTeeApp({ initialDocument,initialSnapshot, editToken,localId,
                 </p>
               </div>
               <div className="relative min-h-[245px] overflow-hidden sm:min-h-[320px] md:min-h-[390px]">
-                <Image
-                  src="/harn-tee-banner.webp"
-                  alt="เพื่อนๆ กำลังช่วยกันหารบิลค่าอาหาร"
-                  fill
-                  priority
-                  sizes="(max-width: 767px) 100vw, 55vw"
-                  className="object-cover object-[62%_center]"
-                />
+                <picture>
+                  <source media="(width < 48rem)" srcSet="/harn-tee-banner-mobile.webp" />
+                  <Image
+                    src="/harn-tee-banner.webp"
+                    alt="เพื่อนๆ กำลังช่วยกันหารบิลค่าอาหาร"
+                    fill
+                    unoptimized
+                    loading="eager"
+                    fetchPriority="high"
+                    className="object-cover object-[62%_center]"
+                  />
+                </picture>
               </div>
             </div>
           </section>
