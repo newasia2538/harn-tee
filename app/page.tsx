@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { siteUrl } from "@/lib/harn-tee/site-url";
+import { DocumentLink } from "@/components/harn-tee/document-link";
+import { siteUrl, splitMealGuidePath } from "@/lib/harn-tee/site-url";
 import { HarnTeeApp } from "./harn-tee-client";
 
 export const metadata: Metadata = {
@@ -20,6 +21,9 @@ export default function Home() {
         <p className="mt-2 leading-7">
           ใส่ VAT และค่าบริการตามใบเสร็จเพื่อคำนวณยอดต่อคน แล้วแชร์ลิงก์ให้เพื่อนตรวจรายละเอียดได้โดยไม่ต้องสมัครสมาชิก
         </p>
+        <DocumentLink href={splitMealGuidePath} className="mt-3 inline-flex min-h-11 items-center font-semibold text-[#185c74] underline underline-offset-4">
+          วิธีหารค่าอาหารไม่เท่ากัน พร้อมบิลให้ลอง
+        </DocumentLink>
       </section>
     } />
   );

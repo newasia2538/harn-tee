@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
-import { siteUrl } from "@/lib/harn-tee/site-url";
+import { siteUrl, splitMealGuidePath } from "@/lib/harn-tee/site-url";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return [{ url: siteUrl }];
+  return [{ url: siteUrl }, { url: new URL(splitMealGuidePath, siteUrl).href }];
 }

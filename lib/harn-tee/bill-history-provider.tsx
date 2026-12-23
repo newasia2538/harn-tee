@@ -16,7 +16,9 @@ export function BillHistoryProvider({children}:{children:ReactNode}){
  const [state,setState]=useState({entries:[] as HistoryEntry[],loading:true,error:null as string|null});
  const [clock]=useState(()=>billServerClock);
  const controller=useRef<ReturnType<typeof createHistorySync>|null>(null),pathname=usePathname();
+ const isPublicGuide=pathname?.startsWith("/guide/");
  useEffect(()=>{
+  if(isPublicGuide)return;
   let alive=true,store:DraftStore|undefined,sync:ReturnType<typeof createHistorySync>|undefined,unsubscribe:(()=>void)|undefined;
   const reload=async()=>{if(!alive||!store)return;try{const entries=await store.history.list();if(alive)setState({entries,loading:false,error:null});}catch{if(alive)setState(s=>({...s,loading:false,error:"storage-unavailable"}));}};
   const refresh=(reason:"entry"|"foreground"|"online")=>{void sync?.refresh(reason).catch(()=>{if(alive)setState(s=>({...s,error:"offline"}));});};
@@ -29,8 +31,8 @@ export function BillHistoryProvider({children}:{children:ReactNode}){
   const events=subscribeBillEvents(()=>{void reload();refresh("foreground");});
   window.addEventListener("online",online);window.addEventListener("harn-tee-history",local);document.addEventListener("visibilitychange",visible);
   return ()=>{alive=false;controller.current=null;unsubscribe?.();events();sync?.dispose();store?.close();channel?.close();window.removeEventListener("online",online);window.removeEventListener("harn-tee-history",local);document.removeEventListener("visibilitychange",visible);};
- },[clock]);
- useEffect(()=>{void controller.current?.refresh("entry").catch(()=>undefined);},[pathname]);
+ },[clock,isPublicGuide]);
+ useEffect(()=>{if(!isPublicGuide)void controller.current?.refresh("entry").catch(()=>undefined);},[pathname,isPublicGuide]);
  const refresh=async()=>{try{await controller.current?.refresh("manual");}catch{setState(s=>({...s,error:"offline"}));}};
  return <Context.Provider value={{...state,clock,refresh,remove:async entry=>{await controller.current?.remove(entry);}}}>{children}</Context.Provider>;
 }
