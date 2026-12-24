@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReceiptScanner } from "../../components/harn-tee/receipt-scanner";
 import type { ReceiptOcrResult } from "../../lib/harn-tee/receipt-ocr";
@@ -10,6 +10,7 @@ import { parseReceiptLines } from "../../lib/harn-tee/receipt-parser";
 
 const mocks = vi.hoisted(() => ({
   recognizeReceipt: vi.fn(),
+  validateReceiptImage: vi.fn().mockReturnValue({ valid: true }),
   disposeReceiptOcrWorker: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -28,6 +29,18 @@ function renderScanner(onImport = vi.fn()) {
   };
 }
 
+async function uploadAndScan(user: ReturnType<typeof userEvent.setup>, input: HTMLElement, file: File) {
+  await user.upload(input, file);
+  await user.click(screen.getByRole("button", { name: "อ่านใบเสร็จ" }));
+}
+
+beforeEach(() => {
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = vi.fn().mockReturnValue("blob:receipt-preview");
+    static revokeObjectURL = vi.fn();
+  });
+});
+
 afterEach(() => {
   cleanup();
   mocks.recognizeReceipt.mockReset();
@@ -36,6 +49,28 @@ afterEach(() => {
 });
 
 describe("ReceiptScanner", () => {
+  it("keeps the photo local, forwards the edited corners, and releases its preview on scan", async () => {
+    mocks.recognizeReceipt.mockResolvedValue(result([{ text: "ข้าว 25", confidence: 90 }]));
+    const user = userEvent.setup();
+    renderScanner();
+    const file = new File(["receipt"], "receipt.jpg", { type: "image/jpeg" });
+    await user.upload(screen.getByLabelText("เลือกรูปใบเสร็จ"), file);
+    expect(mocks.recognizeReceipt).not.toHaveBeenCalled();
+    const image = screen.getByRole("img", { name: "รูปใบเสร็จก่อนสแกน" });
+    Object.defineProperties(image, { naturalWidth: { value: 400 }, naturalHeight: { value: 600 } });
+    fireEvent.load(image);
+    (await screen.findByRole("button", { name: /ปรับมุมซ้ายบน/ })).focus();
+    await user.keyboard("{ArrowRight}{ArrowDown}");
+    await user.click(screen.getByRole("checkbox", { name: "เพิ่มความชัดให้บิลซีดหรือมีเงา" }));
+    await user.click(screen.getByRole("button", { name: "อ่านใบเสร็จ" }));
+    expect(mocks.recognizeReceipt).toHaveBeenCalledWith(file, expect.objectContaining({
+      frame: [{ x: 0.01, y: 0.01 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }],
+      enhance: true,
+    }));
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:receipt-preview");
+    expect(await screen.findByDisplayValue("25.00")).toBeTruthy();
+  });
+
   it("keeps uncertain prices under review while showing the image and accepting an explicit correction", async () => {
     mocks.recognizeReceipt.mockResolvedValue({
       ...result([]),
@@ -43,7 +78,7 @@ describe("ReceiptScanner", () => {
     });
     const user = userEvent.setup();
     const { onImport } = renderScanner();
-    await user.upload(screen.getByLabelText("เลือกรูปใบเสร็จ"), new File(["image"], "receipt.jpg", { type: "image/jpeg" }));
+    await uploadAndScan(user, screen.getByLabelText("เลือกรูปใบเสร็จ"), new File(["image"], "receipt.jpg", { type: "image/jpeg" }));
     expect(await screen.findByRole("img", { name: "ภาพรายการที่ 1" })).toBeTruthy();
     expect(screen.getByText("ราคาอ่านไม่ชัด")).toBeTruthy();
     const importButton = screen.getByRole("button", { name: "เพิ่มเข้ารายการสินค้า" });
@@ -62,7 +97,7 @@ describe("ReceiptScanner", () => {
     mocks.recognizeReceipt.mockResolvedValue({ ...result([{ text: "ข้าว 150", confidence: 90 }]), subtotalSatang: 10000, ignoredLines: ["Cash 200.00"] });
     const user = userEvent.setup();
     renderScanner();
-    await user.upload(screen.getByLabelText("เลือกรูปใบเสร็จ"), new File(["image"], "receipt.jpg", { type: "image/jpeg" }));
+    await uploadAndScan(user, screen.getByLabelText("เลือกรูปใบเสร็จ"), new File(["image"], "receipt.jpg", { type: "image/jpeg" }));
     expect(await screen.findByText(/ต่างจากยอดสินค้าในใบเสร็จ/)).toBeTruthy();
     expect(screen.getByDisplayValue("150.00")).toBeTruthy();
   });
@@ -92,7 +127,8 @@ describe("ReceiptScanner", () => {
     const user = userEvent.setup();
     const { onImport } = renderScanner();
 
-    await user.upload(
+    await uploadAndScan(
+      user,
       screen.getByLabelText(inputLabel),
       new File(["receipt"], "receipt.jpg", { type: "image/jpeg" }),
     );
@@ -112,7 +148,8 @@ describe("ReceiptScanner", () => {
     const user = userEvent.setup();
     const { onImport } = renderScanner();
 
-    await user.upload(
+    await uploadAndScan(
+      user,
       screen.getByLabelText("เลือกรูปใบเสร็จ"),
       new File(["receipt"], "receipt.jpg", { type: "image/jpeg" }),
     );
@@ -136,7 +173,8 @@ describe("ReceiptScanner", () => {
     const user = userEvent.setup();
     renderScanner();
 
-    await user.upload(
+    await uploadAndScan(
+      user,
       screen.getByLabelText("เลือกรูปใบเสร็จ"),
       new File(["receipt"], "receipt.jpg", { type: "image/jpeg" }),
     );
@@ -155,14 +193,14 @@ describe("ReceiptScanner", () => {
     const { onImport } = renderScanner();
     const file = new File(["receipt"], "receipt.jpg", { type: "image/jpeg" });
 
-    await user.upload(screen.getByLabelText("เลือกรูปใบเสร็จ"), file);
+    await uploadAndScan(user, screen.getByLabelText("เลือกรูปใบเสร็จ"), file);
     await user.click(screen.getByRole("button", { name: "ยกเลิก" }));
     expect(onImport).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "ถ่ายรูปใบเสร็จ" })).toBeTruthy();
     expect(mocks.disposeReceiptOcrWorker).toHaveBeenCalled();
 
     mocks.recognizeReceipt.mockResolvedValue(result([{ text: "ข้าว 25", confidence: 90 }]));
-    await user.upload(screen.getByLabelText("เลือกรูปใบเสร็จ"), file);
+    await uploadAndScan(user, screen.getByLabelText("เลือกรูปใบเสร็จ"), file);
     await user.click(await screen.findByRole("button", { name: "ยกเลิก" }));
     expect(onImport).not.toHaveBeenCalled();
     resolveScan?.(result([{ text: "ข้าว 25", confidence: 90 }]));
@@ -174,12 +212,12 @@ describe("ReceiptScanner", () => {
     renderScanner();
     const file = new File(["receipt"], "receipt.jpg", { type: "image/jpeg" });
 
-    await user.upload(screen.getByLabelText("เลือกรูปใบเสร็จ"), file);
+    await uploadAndScan(user, screen.getByLabelText("เลือกรูปใบเสร็จ"), file);
     expect(await screen.findByText("อ่านใบเสร็จไม่สำเร็จ กรุณาลองใหม่หรือกรอกเอง")).toBeTruthy();
 
     mocks.recognizeReceipt.mockResolvedValueOnce(result([]));
     await user.click(screen.getByRole("button", { name: "ลองใหม่" }));
-    await user.upload(screen.getByLabelText("เลือกรูปใบเสร็จ"), new File(["receipt-2"], "receipt-2.jpg", { type: "image/jpeg" }));
+    await uploadAndScan(user, screen.getByLabelText("เลือกรูปใบเสร็จ"), new File(["receipt-2"], "receipt-2.jpg", { type: "image/jpeg" }));
     expect(await screen.findByText("อ่านไม่พบรายการ")).toBeTruthy();
     expect(screen.getByRole("button", { name: "กลับไปกรอกเอง" })).toBeTruthy();
   });
@@ -191,7 +229,8 @@ describe("ReceiptScanner", () => {
     const user = userEvent.setup();
     renderScanner();
 
-    await user.upload(
+    await uploadAndScan(
+      user,
       screen.getByLabelText("เลือกรูปใบเสร็จ"),
       new File(["receipt"], "receipt.jpg", { type: "image/jpeg" }),
     );
@@ -205,12 +244,12 @@ describe("ReceiptScanner", () => {
     const { onImport } = renderScanner();
     const input = screen.getByLabelText("เลือกรูปใบเสร็จ");
 
-    await user.upload(input, new File(["receipt-1"], "receipt-1.jpg", { type: "image/jpeg" }));
+    await uploadAndScan(user, input, new File(["receipt-1"], "receipt-1.jpg", { type: "image/jpeg" }));
     await user.click(await screen.findByRole("button", { name: "เพิ่มเข้ารายการสินค้า" }));
     expect(onImport).toHaveBeenCalledTimes(1);
     expect(mocks.disposeReceiptOcrWorker).not.toHaveBeenCalled();
 
-    await user.upload(screen.getByLabelText("เลือกรูปใบเสร็จ"), new File(["receipt-2"], "receipt-2.jpg", { type: "image/jpeg" }));
+    await uploadAndScan(user, screen.getByLabelText("เลือกรูปใบเสร็จ"), new File(["receipt-2"], "receipt-2.jpg", { type: "image/jpeg" }));
     await screen.findByRole("button", { name: "เพิ่มเข้ารายการสินค้า" });
     expect(mocks.recognizeReceipt).toHaveBeenCalledTimes(2);
   });

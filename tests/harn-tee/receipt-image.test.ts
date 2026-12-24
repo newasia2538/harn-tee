@@ -3,6 +3,8 @@ import {
   createReceiptCrop,
   estimateReceiptSkew,
   findReceiptContentBox,
+  FULL_RECEIPT_FRAME,
+  isReceiptFrameValid,
   planReceiptCrop,
   planReceiptImageSize,
   planReceiptSegments,
@@ -80,6 +82,8 @@ function browserImage(image = pixels(240, 480)) {
           controls.afterDraw();
         },
         getImageData() { if (controls.failPixels) throw new Error("pixel read failed"); return image; },
+        createImageData(width: number, height: number) { return pixels(width, height); },
+        putImageData() {},
         translate() {}, scale() {}, rotate(angle: number) { rotations.push(angle); },
       };
       const canvas = { width: 0, height: 0, getContext: () => controls.failContext ? null : context } as unknown as HTMLCanvasElement;
@@ -242,6 +246,25 @@ describe("planReceiptCrop", () => {
 });
 
 describe("prepareReceiptImage", () => {
+  it("rejects crossing corners and rectifies a bounded four-corner frame", async () => {
+    const [a, b, c, d] = FULL_RECEIPT_FRAME;
+    expect(isReceiptFrameValid([a, c, b, d])).toBe(false);
+    expect(isReceiptFrameValid([{ x: -0.1, y: 0 }, b, c, d])).toBe(false);
+
+    const browser = browserImage(pixels(200, 400));
+    const pending = prepareReceiptImage(receiptFile(), undefined, [
+      { x: 0.2, y: 0.2 }, { x: 0.8, y: 0.25 }, { x: 0.9, y: 0.75 }, { x: 0.1, y: 0.7 },
+    ]);
+    browser.images[0].onload?.();
+    const prepared = await pending;
+
+    expect(prepared.canvas.width).toBeLessThan(200);
+    expect(prepared.canvas.height).toBeLessThan(400);
+    expect(browser.canvases.filter((canvas) => canvas.width > 0)).toEqual([prepared.canvas]);
+    prepared.dispose();
+    expect(browser.canvases.every((canvas) => canvas.width === 0)).toBe(true);
+  });
+
   it("rejects server use instead of bypassing browser preparation", async () => {
     await expect(prepareReceiptImage(receiptFile())).rejects.toThrow(/เบราว์เซอร์/);
   });

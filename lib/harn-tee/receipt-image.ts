@@ -1,6 +1,9 @@
 import type { ReceiptBox } from "./types";
 
 export type ReceiptImageSegment = { x: number; y: number; width: number; height: number };
+export type ReceiptCorner = Readonly<{ x: number; y: number }>;
+export type ReceiptFrame = readonly [ReceiptCorner, ReceiptCorner, ReceiptCorner, ReceiptCorner];
+export const FULL_RECEIPT_FRAME: ReceiptFrame = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
 export type PreparedReceiptImage = {
   canvas: HTMLCanvasElement;
   segments: ReceiptImageSegment[];
@@ -10,6 +13,84 @@ type ReceiptPixels = Pick<ImageData, "width" | "height" | "data">;
 type CropOptions = { scale?: number; padding?: number; grayscale?: boolean; purpose?: "segment" };
 
 class ReceiptImageError extends Error {}
+
+export function isReceiptFrameValid(frame: ReceiptFrame) {
+  return frame.every((point, index) => {
+    if (!(point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1)) return false;
+    const next = frame[(index + 1) % 4];
+    const last = frame[(index + 2) % 4];
+    return (next.x - point.x) * (last.y - point.y) - (next.y - point.y) * (last.x - point.x) > 0.001;
+  });
+}
+
+function rectifyReceipt(image: HTMLImageElement, frame: ReceiptFrame) {
+  const width = image.naturalWidth, height = image.naturalHeight;
+  const left = Math.floor(Math.min(...frame.map(({ x }) => x)) * width);
+  const top = Math.floor(Math.min(...frame.map(({ y }) => y)) * height);
+  const sourceWidth = Math.ceil(Math.max(...frame.map(({ x }) => x)) * width) - left;
+  const sourceHeight = Math.ceil(Math.max(...frame.map(({ y }) => y)) * height) - top;
+  const sourceSize = planReceiptImageSize(sourceWidth, sourceHeight);
+  const source = allocateCanvas(sourceSize.width, sourceSize.height);
+  try {
+    const context = whiteContext(source);
+    context.drawImage(image, left, top, sourceWidth, sourceHeight, 0, 0, source.width, source.height);
+    const pixels = context.getImageData(0, 0, source.width, source.height);
+    const corners = frame.map(({ x, y }) => ({
+      x: (x * width - left) / sourceWidth * (source.width - 1),
+      y: (y * height - top) / sourceHeight * (source.height - 1),
+    }));
+    return flattenReceipt(pixels, corners);
+  } finally {
+    releaseCanvas(source);
+  }
+}
+
+function flattenReceipt(source: ImageData, [a, b, c, d]: ReceiptCorner[]) {
+  const distance = (from: ReceiptCorner, to: ReceiptCorner) => Math.hypot(from.x - to.x, from.y - to.y);
+  const size = planReceiptImageSize(
+    Math.max(1, Math.round(Math.max(distance(a, b), distance(d, c))) + 1),
+    Math.max(1, Math.round(Math.max(distance(a, d), distance(b, c))) + 1),
+  );
+  // Project the output rectangle onto the four corners of the photographed paper.
+  const dx1 = b.x - c.x, dx2 = d.x - c.x, sx = a.x - b.x + c.x - d.x;
+  const dy1 = b.y - c.y, dy2 = d.y - c.y, sy = a.y - b.y + c.y - d.y;
+  const determinant = dx1 * dy2 - dx2 * dy1;
+  const g = determinant === 0 ? 0 : (sx * dy2 - dx2 * sy) / determinant;
+  const h = determinant === 0 ? 0 : (dx1 * sy - sx * dy1) / determinant;
+  const xx = b.x * (1 + g) - a.x, xy = d.x * (1 + h) - a.x;
+  const yx = b.y * (1 + g) - a.y, yy = d.y * (1 + h) - a.y;
+  const canvas = allocateCanvas(size.width, size.height);
+  try {
+    const context = whiteContext(canvas);
+    const output = context.createImageData(canvas.width, canvas.height);
+    for (let y = 0; y < canvas.height; y++) {
+      const v = (y + 0.5) / canvas.height;
+      for (let x = 0; x < canvas.width; x++) {
+        const u = (x + 0.5) / canvas.width;
+        const factor = 1 / (1 + g * u + h * v);
+        const sourceX = Math.max(0, Math.min(source.width - 1, (a.x + xx * u + xy * v) * factor));
+        const sourceY = Math.max(0, Math.min(source.height - 1, (a.y + yx * u + yy * v) * factor));
+        const left = Math.floor(sourceX), top = Math.floor(sourceY);
+        const right = Math.min(source.width - 1, left + 1), bottom = Math.min(source.height - 1, top + 1);
+        const wx = sourceX - left, wy = sourceY - top;
+        const base = (y * canvas.width + x) * 4;
+        const tl = (top * source.width + left) * 4, tr = (top * source.width + right) * 4;
+        const bl = (bottom * source.width + left) * 4, br = (bottom * source.width + right) * 4;
+        for (let channel = 0; channel < 3; channel++) {
+          const upper = source.data[tl + channel] * (1 - wx) + source.data[tr + channel] * wx;
+          const lower = source.data[bl + channel] * (1 - wx) + source.data[br + channel] * wx;
+          output.data[base + channel] = upper * (1 - wy) + lower * wy;
+        }
+        output.data[base + 3] = 255;
+      }
+    }
+    context.putImageData(output, 0, 0);
+    return canvas;
+  } catch (error) {
+    releaseCanvas(canvas);
+    throw error;
+  }
+}
 
 function brightness(data: Uint8ClampedArray, offset: number) {
   const gray = (data[offset] + data[offset + 1] + data[offset + 2]) / 3;
@@ -226,7 +307,7 @@ function loadImage(image: HTMLImageElement, url: string, signal?: AbortSignal) {
 /** Browser-only, ephemeral source for OCR. Segment rectangles refer to this final
  * canvas, after cropping/deskew. No tile canvases or thresholded originals persist.
  * The caller owns dispose(); aborting the supplied signal also disposes the result. */
-export async function prepareReceiptImage(file: File, signal?: AbortSignal): Promise<PreparedReceiptImage> {
+export async function prepareReceiptImage(file: File, signal?: AbortSignal, frame?: ReceiptFrame, enhance = false): Promise<PreparedReceiptImage> {
   throwIfAborted(signal);
   if (!/^image\/(jpeg|png|webp|gif|bmp|avif|heic|heif)$/i.test(file.type)) {
     throw new ReceiptImageError(FORMAT_ERROR);
@@ -240,18 +321,26 @@ export async function prepareReceiptImage(file: File, signal?: AbortSignal): Pro
     url = URL.createObjectURL(file);
     await loadImage(image, url, signal);
     throwIfAborted(signal);
-    const size = planReceiptImageSize(image.naturalWidth, image.naturalHeight);
-    let source = allocateCanvas(size.width, size.height);
-    owned.add(source);
-    const context = whiteContext(source);
-    context.drawImage(image, 0, 0, source.width, source.height);
+    if (frame && !isReceiptFrameValid(frame)) throw new ReceiptImageError("กรอบใบเสร็จไม่ถูกต้อง กรุณาจัดกรอบอีกครั้ง");
+    let source: HTMLCanvasElement;
+    let context: CanvasRenderingContext2D | null = null;
+    if (frame) {
+      source = rectifyReceipt(image, frame);
+      owned.add(source);
+    } else {
+      const size = planReceiptImageSize(image.naturalWidth, image.naturalHeight);
+      source = allocateCanvas(size.width, size.height);
+      owned.add(source);
+      context = whiteContext(source);
+      context.drawImage(image, 0, 0, source.width, source.height);
+    }
     throwIfAborted(signal);
 
     // Full-resolution margin analysis keeps even faint peripheral text. Only the
     // skew estimator samples pixels, to keep its bounded angle search inexpensive.
-    const pixels = context.getImageData(0, 0, source.width, source.height);
-    const content = findReceiptContentBox(pixels);
-    const angle = estimateReceiptSkew(pixels);
+    const pixels = context?.getImageData(0, 0, source.width, source.height);
+    const content = pixels ? findReceiptContentBox(pixels) : null;
+    const angle = pixels ? estimateReceiptSkew(pixels) : null;
     throwIfAborted(signal);
     if (content || angle !== null) {
       const box = content ?? { x0: 0, y0: 0, x1: source.width, y1: source.height };
@@ -273,6 +362,19 @@ export async function prepareReceiptImage(file: File, signal?: AbortSignal): Pro
       releaseCanvas(source);
       owned.delete(source);
       source = transformed;
+    }
+    // Small photos often have character strokes only a few pixels wide.
+    const scale = Math.min(3, 800 / source.width, 4400 / source.height, Math.sqrt(MAX_SOURCE_PIXELS / source.width / source.height));
+    if (enhance && scale >= 1.5) {
+      const enlarged = allocateCanvas(Math.floor(source.width * scale), Math.floor(source.height * scale));
+      owned.add(enlarged);
+      const target = whiteContext(enlarged);
+      target.imageSmoothingQuality = "high";
+      target.drawImage(source, 0, 0, enlarged.width, enlarged.height);
+      releaseCanvas(source);
+      owned.delete(source);
+      source = enlarged;
+      throwIfAborted(signal);
     }
     const canvas = source;
     const segments = planReceiptSegments(canvas.width, canvas.height);
@@ -296,6 +398,38 @@ export async function prepareReceiptImage(file: File, signal?: AbortSignal): Pro
     }
     if (url !== undefined) URL.revokeObjectURL(url);
   }
+}
+
+export function enhanceReceiptContrast(canvas: HTMLCanvasElement) {
+  const context = canvas.getContext("2d");
+  if (!context) throw new ReceiptImageError(PREPARE_ERROR);
+  const { width, height } = canvas;
+  const pixels = context.getImageData(0, 0, width, height);
+  const stride = width + 1;
+  // A summed-area table bounds the local contrast calculation to one pass over
+  // each OCR segment, even when lettering is on a broad gradient or a shadow.
+  const sum = new Uint32Array(stride * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let running = 0;
+    for (let x = 0; x < width; x++) {
+      running += Math.round(brightness(pixels.data, (y * width + x) * 4));
+      sum[(y + 1) * stride + x + 1] = sum[y * stride + x + 1] + running;
+    }
+  }
+  const radius = Math.max(16, Math.round(width * 0.035));
+  for (let y = 0; y < height; y++) {
+    const top = Math.max(0, y - radius) * stride;
+    const bottom = Math.min(height, y + radius + 1) * stride;
+    for (let x = 0; x < width; x++) {
+      const left = Math.max(0, x - radius), right = Math.min(width, x + radius + 1);
+      const area = (right - left) * (bottom - top) / stride;
+      const background = (sum[bottom + right] - sum[top + right] - sum[bottom + left] + sum[top + left]) / area;
+      const offset = (y * width + x) * 4;
+      const gray = 250 + (brightness(pixels.data, offset) - background) * 2.6;
+      pixels.data[offset] = pixels.data[offset + 1] = pixels.data[offset + 2] = gray;
+    }
+  }
+  context.putImageData(pixels, 0, 0);
 }
 
 /** A bounded color preview by default. Padding is in source pixels; scale is

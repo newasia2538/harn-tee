@@ -1,6 +1,6 @@
 import type { Page, Worker } from "tesseract.js";
 import type { ReceiptBox, ReceiptOcrItem, ReceiptOcrLine } from "./types";
-import { createReceiptCrop, prepareReceiptImage, type PreparedReceiptImage } from "./receipt-image";
+import { createReceiptCrop, enhanceReceiptContrast, prepareReceiptImage, type PreparedReceiptImage, type ReceiptFrame } from "./receipt-image";
 import { analyzeReceiptLines } from "./receipt-parser";
 
 export const MAX_RECEIPT_FILE_BYTES = 10 * 1024 * 1024;
@@ -99,7 +99,7 @@ async function getWorker(): Promise<Worker> {
 
 export async function recognizeReceipt(
   file: File,
-  options: { signal?: AbortSignal; onProgress?: (progress: ReceiptOcrProgress) => void } = {},
+  options: { signal?: AbortSignal; onProgress?: (progress: ReceiptOcrProgress) => void; frame?: ReceiptFrame; enhance?: boolean } = {},
 ): Promise<ReceiptOcrResult> {
   const validation = validateReceiptImage(file);
   if (!validation.valid) throw new Error(validation.error);
@@ -117,7 +117,7 @@ export async function recognizeReceipt(
   activeProgress = report;
   try {
     emitProgress(options.onProgress, { phase: "preparing", progress: 0, message: "กำลังเตรียมรูปใบเสร็จ" });
-    prepared = await prepareReceiptImage(file, options.signal);
+    prepared = await prepareReceiptImage(file, options.signal, options.frame, options.enhance);
     throwIfAborted(options.signal);
     const worker = await getWorker();
     throwIfAborted(options.signal);
@@ -128,12 +128,17 @@ export async function recognizeReceipt(
     });
     const lines: ReceiptOcrLine[] = [];
     const textParts: string[] = [];
+    const parameters = options.enhance ? {
+      rotateAuto: false,
+      tessedit_pageseg_mode: options.frame ? "6" : "4",
+    } : {};
     sectionCount = prepared.segments.length;
     for (const segment of prepared.segments) {
       throwIfAborted(options.signal);
-      const tile = sectionCount === 1 ? prepared.canvas : createReceiptCrop(prepared.canvas, { x0: segment.x, y0: segment.y, x1: segment.x + segment.width, y1: segment.y + segment.height }, { padding: 0, purpose: "segment" });
+      const tile = sectionCount === 1 && !options.enhance ? prepared.canvas : createReceiptCrop(prepared.canvas, { x0: segment.x, y0: segment.y, x1: segment.x + segment.width, y1: segment.y + segment.height }, { padding: 0, purpose: "segment" });
       try {
-        const result = await worker.recognize(tile, {}, { blocks: true });
+        if (options.enhance) enhanceReceiptContrast(tile);
+        const result = await worker.recognize(tile, parameters, { blocks: true });
         throwIfAborted(options.signal);
         textParts.push(result.data.text ?? "");
         lines.push(...extractLines(result.data, segment.x, segment.y));
