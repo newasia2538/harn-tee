@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {DocumentLink as Link} from "@/components/harn-tee/document-link";
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, Check, Clipboard, Sparkles } from "lucide-react";
@@ -50,7 +50,7 @@ function emptyRecipient(): RecipientData {
 function BrandMark() {
   return (
     <Link href="/" className="inline-flex items-center gap-2.5 text-[#1c4036]">
-      <Image src="/harn-tee-icon.png" alt="หารที" width={48} height={48} className="h-11 w-11 rounded-2xl object-cover shadow-[0_8px_18px_rgb(23_63_53/16%)]" />
+      <Image src="/harn-tee-icon-192.png" alt="หารที" width={48} height={48} unoptimized className="h-11 w-11 rounded-2xl object-cover shadow-[0_8px_18px_rgb(23_63_53/16%)]" />
       <span>
         <span className="block font-display text-2xl font-bold leading-none tracking-[-0.04em]">harn-tee</span>
         <span className="mt-0.5 block text-[11px] font-semibold tracking-[0.08em] text-[#7a9184]">หารที</span>
@@ -59,10 +59,11 @@ function BrandMark() {
   );
 }
 
-export function HarnTeeApp({ initialDocument,initialSnapshot, editToken,localId,sessionDependencies }: { initialDocument?: BillDocument;initialSnapshot?:DraftAck; editToken?: string;localId?:string;sessionDependencies?:{store:DraftStore;api:DraftApi} }) {
+export function HarnTeeApp({ initialDocument,initialSnapshot, editToken,localId,sessionDependencies,homeGuide }: { initialDocument?: BillDocument;initialSnapshot?:DraftAck; editToken?: string;localId?:string;sessionDependencies?:{store:DraftStore;api:DraftApi};homeGuide?:ReactNode }) {
   const session=useDraftSession({initialDocument,initialSnapshot,editToken,localId,dependencies:sessionDependencies});
   const api=useRef(sessionDependencies?.api??createDraftApi()).current;
   const draft=session.form.draft,step=session.form.step,qrFile=session.qr.kind==="local"?session.qr.file:null;
+  const draftLoading = session.phase === "hydrating";
   const isEditMode=session.remote?.status==="published";
   const draftEditToken=session.remote?.editToken;
   const [newConfirmation,setNewConfirmation]=useState(false);
@@ -219,7 +220,7 @@ export function HarnTeeApp({ initialDocument,initialSnapshot, editToken,localId,
 
   if(session.availability!=="active")return <DeletedBillState state={session.availability}/>;
   if(localId&&session.localSave.code==="local-not-found")return <main className="mx-auto max-w-xl p-6 text-center text-[#15263d]"><h1 className="font-display text-2xl">ไม่พบดราฟต์นี้ในเครื่อง</h1><Link href="/history" className="mt-5 inline-block underline">กลับไปบิลของฉัน</Link></main>;
-  if(session.phase==="hydrating")return <main className="mx-auto max-w-2xl p-6 text-[#243b53]"><BrandMark/><p role="status" className="mt-8">กำลังโหลดดราฟต์…</p>{session.remoteSave.status==="error"&&<Button onClick={()=>void session.loadLatest().catch(report)}>ลองโหลดอีกครั้ง</Button>}{error&&<p role="alert">{error}</p>}</main>;
+  if(draftLoading&&!homeGuide)return <main className="mx-auto max-w-2xl p-6 text-[#243b53]"><BrandMark/><p role="status" className="mt-8">กำลังโหลดดราฟต์…</p>{session.remoteSave.status==="error"&&<Button onClick={()=>void session.loadLatest().catch(report)}>ลองโหลดอีกครั้ง</Button>}{error&&<p role="alert">{error}</p>}</main>;
   if(session.phase==="recovery"&&session.recovery)return <main className="mx-auto max-w-2xl p-6"><BrandMark/><Link href="/history" className="mt-4 block text-sm font-semibold text-[#185c74]">บิลของฉัน</Link><DraftRecovery candidate={session.recovery} onResume={()=>void session.resume().catch(report)} onStartFresh={()=>void startNew().catch(report)}/></main>;
 
   if (links) {
@@ -260,14 +261,18 @@ export function HarnTeeApp({ initialDocument,initialSnapshot, editToken,localId,
                 </p>
               </div>
               <div className="relative min-h-[245px] overflow-hidden sm:min-h-[320px] md:min-h-[390px]">
-                <Image
-                  src="/harn-tee-banner.png"
-                  alt="เพื่อนๆ กำลังช่วยกันหารบิลค่าอาหาร"
-                  fill
-                  priority
-                  sizes="(max-width: 767px) 100vw, 55vw"
-                  className="object-cover object-[62%_center]"
-                />
+                <picture>
+                  <source media="(width < 48rem)" srcSet="/harn-tee-banner-mobile.webp" />
+                  <Image
+                    src="/harn-tee-banner.webp"
+                    alt="เพื่อนๆ กำลังช่วยกันหารบิลค่าอาหาร"
+                    fill
+                    unoptimized
+                    loading="eager"
+                    fetchPriority="high"
+                    className="object-cover object-[62%_center]"
+                  />
+                </picture>
               </div>
             </div>
           </section>
@@ -281,7 +286,7 @@ export function HarnTeeApp({ initialDocument,initialSnapshot, editToken,localId,
           ) : null}
 
           {session.deletionPending&&<p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">รอยืนยันการลบเมื่อเชื่อมต่อ · หยุดการแก้ไขบิลชั่วคราว <Link href="/history" className="underline">ไปที่บิลของฉัน</Link></p>}
-          <fieldset disabled={saving||session.deletionPending||session.phase==="submitting"} className="mt-6 min-w-0 space-y-5">
+          <fieldset aria-busy={draftLoading || undefined} disabled={draftLoading||saving||session.deletionPending||session.phase==="submitting"} className="mt-6 min-w-0 space-y-5">
             {step === 0 ? (
               <>
                 <Card className="border-[#dfe8df] bg-white/85 shadow-[0_22px_60px_rgb(32_67_56/7%)]">
@@ -401,6 +406,7 @@ export function HarnTeeApp({ initialDocument,initialSnapshot, editToken,localId,
             </div>
             {saved ? <div className="rounded-xl border border-[#bfdcc8] bg-[#eff9f0] px-4 py-3 text-sm font-semibold text-[#2f7256]">บันทึกการแก้ไขแล้ว ลองเปิด share link เพื่อดูผลล่าสุด</div> : null}
           </fieldset>
+          {step === 0 ? homeGuide : null}
         </div>
       </div>
       {selectedPerson ? (

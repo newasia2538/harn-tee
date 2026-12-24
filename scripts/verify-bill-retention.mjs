@@ -41,7 +41,10 @@ async function api(url,{method="GET",body,revision,headers={},status=200,attempt
  const rawHeaders=await readFile(headerFile,"utf8"),blocks=rawHeaders.trim().split(/\r?\n\r?\n/),lines=blocks.at(-1).split(/\r?\n/),code=Number(lines.shift().split(" ")[1]),parsedHeaders=new Headers();for(const line of lines){const colon=line.indexOf(":");if(colon>0)parsedHeaders.append(line.slice(0,colon),line.slice(colon+1).trim());}
  const response=new Response(await readFile(bodyFile),{status:code,headers:parsedHeaders});
  if(response.status===503&&attempt===0&&(await response.clone().text()).startsWith("Your worker restarted mid-request.")){devTransportRetries++;return api(url,{method,body,revision,headers,status,attempt:1});}
- assert(response.status===status,`HTTP ${method} expected ${status}, got ${response.status}`);assert(response.headers.get("Cache-Control")?.includes("no-store"),"private response no-store");return response;
+ assert(response.status===status,`HTTP ${method} expected ${status}, got ${response.status}`);
+ assert(response.headers.get("Cache-Control")?.includes("no-store"),"private response no-store");
+ assert(response.headers.get("X-Robots-Tag")?.includes("noindex"),"bill API response excluded from search");
+ return response;
 }
 async function create(){const input=form(),creationKey=token(),response=await api("/api/bills/drafts",{method:"POST",body:{creationKey,form:input}});return {input,creationKey,ack:await response.json()};}
 async function unavailable(bill,expected){
@@ -58,6 +61,11 @@ try{
   const png=new Uint8Array([137,80,78,71,13,10,26,10]),file=new FormData();file.append("file",new Blob([png],{type:"image/png"}),"qr.png");
   const upload=await fetch(new URL(key+"/qr",base),{method:"POST",headers:{"If-Match":`"${ack.revision}"`,"X-Harn-Tee-Save-Mode":"draft","X-Harn-Tee-Qr-Selection":"native"},body:file});assert(upload.ok,"real QR upload");ack=await upload.json();active.ack={...active.ack,...ack};
   ack=await (await api(key+"/publish",{method:"POST",revision:ack.revision,body:{form:active.input,confirmationId:"native-publish",shareToken:active.ack.shareToken}})).json();active.ack={...active.ack,...ack};
+  for (const pathname of ["/history", "/history/drafts/native", `/share/${active.ack.shareToken}`, `/edit/${active.ack.editToken}`]) {
+    const page = await fetch(new URL(pathname, base));
+    assert(page.ok && page.headers.get("X-Robots-Tag")?.includes("noindex"), "private page excluded from search");
+    assert(!/1234567890|Test item|Native HTTP/.test(await page.text()), "private bill data absent from HTML");
+  }
   const shared=await (await api("/api/bills/"+active.ack.shareToken)).json();assert(!JSON.stringify(shared).includes("1234567890"),"masked public summary");assert((await (await api("/api/bills/"+active.ack.shareToken+"/payment-details?field=bank")).json()).value==="1234567890","authorized unmask");assert((await api("/api/bills/"+active.ack.shareToken+"/qr")).headers.get("Content-Type")?.includes("image/png"),"authorized QR bytes");
   await api(key,{method:"DELETE",status:428});await api("/api/bills/"+active.ack.shareToken,{method:"DELETE",revision:ack.revision,status:404});
   const paid=await (await api(key+"/status",{method:"POST",body:{participantId:"p",paid:true}})).json();assert(paid.lifecycle.expiresAt-paid.lifecycle.allPaidAt===604800000,"all paid seven days");

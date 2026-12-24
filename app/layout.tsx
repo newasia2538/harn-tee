@@ -6,13 +6,10 @@ export const metadata: Metadata = {
   title: "harn-tee — หารที",
   description: "ช่วยหารบิลที่เราจ่ายกันไปแบบชัดเจนและตรวจสอบได้",
   referrer: "no-referrer",
-  other: {
-    "codex-preview": "development",
-  },
   icons: {
-    icon: "/harn-tee-icon.png",
-    shortcut: "/harn-tee-icon.png",
-    apple: "/harn-tee-icon.png",
+    icon: { url: "/harn-tee-icon-192.png", type: "image/png", sizes: "192x192" },
+    shortcut: "/harn-tee-icon-192.png",
+    apple: "/harn-tee-icon-192.png",
   },
 };
 
