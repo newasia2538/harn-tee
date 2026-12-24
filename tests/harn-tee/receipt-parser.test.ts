@@ -177,6 +177,37 @@ describe("parseReceiptLines", () => {
 });
 
 describe("receipt layout analysis", () => {
+  it("pairs each name with the printed line amount even when unit price is last", () => {
+    const heading = ocr(word("Item", 10, 10, 44), word("Amount", 170, 10, 214), word("Qty", 254, 10, 280), word("Unit Price", 324, 10, 373));
+    const tea = ocr(word("ชาเย็น", 10, 32, 70), word("70.00", 176, 32, 212), word("2", 260, 32, 265), word("35.00", 335, 32, 370));
+    const missing = ocr(word("ชาเขียว", 10, 54, 70), word("2", 260, 54, 265), word("45.00", 335, 54, 370));
+    const mismatch = ocr(word("กาแฟ", 10, 76, 70), word("120.00", 176, 76, 215), word("2", 260, 76, 265), word("50.00", 335, 76, 370));
+
+    const result = analyzeReceiptLines([heading, tea, missing, mismatch]);
+    expect(result.ignoredLines).toContain("Item Amount Qty Unit Price");
+    expect(result.items).toMatchObject([
+      { name: "ชาเย็น", priceSatang: 7000, priceBox: { x0: 176, x1: 212 }, status: "ready" },
+      { name: "ชาเขียว", priceSatang: null, status: "needs-review" },
+      { name: "กาแฟ", priceSatang: 12000, status: "needs-review" },
+    ]);
+  });
+
+  it("uses the Thai net-amount column when gross and discount columns appear after it", () => {
+    const heading = ocr(word("รายการ", 10, 10, 44), word("จำนวนเงินสุทธิ", 160, 10, 229), word("จำนวนเงิน", 260, 10, 308), word("ส่วนลด", 341, 10, 385));
+    const purchase = ocr(word("สินค้า", 10, 34, 45), word("80.00", 178, 34, 211), word("100.00", 271, 34, 311), word("20.00", 349, 34, 380));
+    expect(parseReceiptLines([heading, purchase])).toMatchObject([
+      { name: "สินค้า", priceSatang: 8000, status: "ready" },
+    ]);
+  });
+
+  it("retains the fallback and requires review when numeric boxes do not align with a known header", () => {
+    const heading = ocr(word("Description", 10, 10, 82), word("Price", 170, 10, 200), word("Amount", 280, 10, 326));
+    const row = ocr(word("Coffee", 10, 30, 60), word("50.00", 230, 30, 258));
+    expect(parseReceiptLines([heading, row])).toMatchObject([
+      { name: "Coffee", status: "needs-review" },
+    ]);
+  });
+
   it.each([
     ["70", ".", "50"], ["70.", "50"], ["70", ".50"],
   ])("reconstructs split decimal fragments for explicit review: %j", (...fragments) => {

@@ -6,11 +6,14 @@ import { Camera, Check, ImagePlus, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ReceiptFramePicker } from "@/components/harn-tee/receipt-frame-picker";
 import { formatBaht } from "@/lib/harn-tee/money";
+import type { ReceiptFrame } from "@/lib/harn-tee/receipt-image";
 import { isReceiptItemReady } from "@/lib/harn-tee/receipt-import";
 import {
   disposeReceiptOcrWorker,
   recognizeReceipt,
+  validateReceiptImage,
   type ReceiptOcrProgress,
 } from "@/lib/harn-tee/receipt-ocr";
 import type { ParticipantDraft, ReceiptOcrItem } from "@/lib/harn-tee/types";
@@ -42,8 +45,10 @@ export function ReceiptScanner({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
   const nextManualId = useRef(0);
   const [state, setState] = useState<ScannerState>("idle");
+  const [selection, setSelection] = useState<{ file: File; url: string } | null>(null);
   const [rows, setRows] = useState<ReceiptOcrItem[]>([]);
   const [errorMessage, setErrorMessage] = useState("");
   const [isEmptyResult, setIsEmptyResult] = useState(false);
@@ -61,6 +66,12 @@ export function ReceiptScanner({
     if (galleryInputRef.current) galleryInputRef.current.value = "";
   };
 
+  function clearSelection() {
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = null;
+    setSelection(null);
+  }
+
   const leaveToIdle = (disposeWorker: boolean) => {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -72,6 +83,7 @@ export function ReceiptScanner({
     setErrorMessage("");
     setIsEmptyResult(false);
     setState("idle");
+    clearSelection();
     resetInput();
   };
 
@@ -79,13 +91,29 @@ export function ReceiptScanner({
 
   useEffect(() => () => {
     abortRef.current?.abort();
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
     void disposeReceiptOcrWorker();
   }, []);
 
-  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    const validation = validateReceiptImage(file);
+    if (!validation.valid) {
+      setErrorMessage(validation.error);
+      setState("error");
+      resetInput();
+      return;
+    }
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    const url = URL.createObjectURL(file);
+    previewUrlRef.current = url;
+    setSelection({ file, url });
+    resetInput();
+  };
 
+  const scanReceipt = async (file: File, frame: ReceiptFrame | undefined, enhance: boolean) => {
+    clearSelection();
     const controller = new AbortController();
     abortRef.current = controller;
     setState("reading");
@@ -95,6 +123,8 @@ export function ReceiptScanner({
 
     try {
       const result = await recognizeReceipt(file, {
+        frame,
+        enhance,
         signal: controller.signal,
         onProgress: setProgress,
       });
@@ -114,7 +144,7 @@ export function ReceiptScanner({
     } catch (caught) {
       if (caught instanceof Error && caught.name === "AbortError") return;
       const message = caught instanceof Error ? caught.message : "";
-      const isUserFacingError = /^(ไฟล์ต้องเป็นรูปภาพ|ไฟล์ใบเสร็จต้องมีขนาด|เปิดรูปใบเสร็จไม่ได้|เตรียมรูปใบเสร็จไม่ได้|แปลงรูปใบเสร็จไม่ได้|รูปใบเสร็จยาวเกินไป|ขนาดรูปใบเสร็จ|กรุณาเลือกรูปใบเสร็จ)/.test(message);
+      const isUserFacingError = /^(ไฟล์ต้องเป็นรูปภาพ|ไฟล์ใบเสร็จต้องมีขนาด|เปิดรูปใบเสร็จไม่ได้|เตรียมรูปใบเสร็จไม่ได้|แปลงรูปใบเสร็จไม่ได้|รูปใบเสร็จยาวเกินไป|ขนาดรูปใบเสร็จ|กรุณาเลือกรูปใบเสร็จ|กรอบใบเสร็จไม่ถูกต้อง)/.test(message);
       setErrorMessage(isUserFacingError ? message : "อ่านใบเสร็จไม่สำเร็จ กรุณาลองใหม่หรือกรอกเอง");
       setIsEmptyResult(false);
       setState("error");
@@ -150,6 +180,10 @@ export function ReceiptScanner({
     onImport(rows.filter(isReceiptItemReady).map(({ id, name, priceSatang, rawLine, confidence }) => ({ id, name, priceSatang, rawLine, confidence, status: "ready" })));
     leaveToIdle(false);
   };
+
+  if (selection) {
+    return <ReceiptFramePicker url={selection.url} onScan={(frame, enhance) => void scanReceipt(selection.file, frame, enhance)} onCancel={clearSelection} />;
+  }
 
   if (state === "idle") {
     return (
@@ -225,7 +259,7 @@ export function ReceiptScanner({
       <Card className="border-[#f0d8cb] bg-[#fffaf7] shadow-none">
         <CardContent className="space-y-3 p-4">
           <p role="alert" className="font-semibold text-[#a14f3c]">{errorMessage}</p>
-          {isEmptyResult ? null : <p className="text-sm text-[#806e65]">ลองถ่ายให้เห็นตัวอักษรและราคาเต็มบรรทัดอีกครั้ง</p>}
+        <p className="text-sm text-[#806e65]">{isEmptyResult ? "ลองจัดกรอบให้เห็นชื่อรายการและราคาครบ หรือถ่ายรูปใหม่ในที่แสงสม่ำเสมอ" : "ลองถ่ายให้เห็นตัวอักษรและราคาเต็มบรรทัดอีกครั้ง"}</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" onClick={cancel} className="rounded-xl bg-[#2e7255] text-white hover:bg-[#245d46]">
               ลองใหม่
