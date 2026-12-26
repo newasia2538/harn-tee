@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {DocumentLink as Link} from "@/components/harn-tee/document-link";
 import Image from "next/image";
-import { ArrowLeft, ArrowRight, Check, Clipboard, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Clipboard, Info, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,6 +29,7 @@ import type {DraftStore} from "@/lib/harn-tee/draft-store";
 import {confirmDraftPublication,RecoveryCopyRequiredError} from "@/lib/harn-tee/draft-publication";
 import { calculateBill, formatBaht } from "@/lib/harn-tee/money";
 import { appendReceiptItems, isReceiptItemReady } from "@/lib/harn-tee/receipt-import";
+import { privacyPath } from "@/lib/harn-tee/site-url";
 import type {
   BillDocument,
   BillDraft,
@@ -289,6 +290,15 @@ export function HarnTeeApp({ initialDocument,initialSnapshot, editToken,localId,
           <fieldset aria-busy={draftLoading || undefined} disabled={draftLoading||saving||session.deletionPending||session.phase==="submitting"} className="mt-6 min-w-0 space-y-5">
             {step === 0 ? (
               <>
+                <aside aria-label="ก่อนกรอกข้อมูล" className="flex items-start gap-3 rounded-xl border border-border bg-secondary px-4 pb-1 pt-3 text-sm text-secondary-foreground">
+                  <Info aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+                  <div className="min-w-0">
+                    <p>ใช้ชื่อเล่นได้ คนที่มีลิงก์แชร์จะเห็นชื่อที่คุณกรอกในบิล</p>
+                    <Link href={privacyPath} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+                      อ่านประกาศความเป็นส่วนตัว
+                    </Link>
+                  </div>
+                </aside>
                 <Card className="border-[#dfe8df] bg-white/85 shadow-[0_22px_60px_rgb(32_67_56/7%)]">
                   <CardContent className="space-y-2 p-5">
                     <label className="block space-y-1.5">
